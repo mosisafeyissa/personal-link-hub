@@ -121,6 +121,19 @@ describe('content-service routes', () => {
       expect(badEmail.status).toBe(400);
       expect(badEmail.body.error.code).toBe('VALIDATION_ERROR');
     });
+
+    it('returns a validation error for malformed JSON', async () => {
+      const res = await request(app)
+        .put('/profile')
+        .set('Authorization', 'Bearer editor-token')
+        .type('json')
+        .send('{');
+
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({
+        error: { code: 'VALIDATION_ERROR', message: 'Request body contains invalid JSON' },
+      });
+    });
   });
 
   describe('cv-items', () => {
@@ -277,6 +290,36 @@ describe('content-service routes', () => {
         });
       expect(badPos.status).toBe(400);
       expect(badPos.body.error.code).toBe('VALIDATION_ERROR');
+    });
+
+    it('enforces the PostgreSQL integer limit on create and update', async () => {
+      const project = { title: 'Project', description: 'Description', position: 2_147_483_647 };
+      const tooLarge = { ...project, position: 2_147_483_648 };
+
+      const rejectedCreate = await request(app)
+        .post('/projects')
+        .set('Authorization', 'Bearer editor-token')
+        .send(tooLarge);
+      expect(rejectedCreate.status).toBe(400);
+      expect(rejectedCreate.body.error.code).toBe('VALIDATION_ERROR');
+
+      const created = await request(app)
+        .post('/projects')
+        .set('Authorization', 'Bearer editor-token')
+        .send(project);
+      expect(created.status).toBe(201);
+      expect(created.body.position).toBe(project.position);
+
+      const rejectedUpdate = await request(app)
+        .put(`/projects/${created.body.id}`)
+        .set('Authorization', 'Bearer editor-token')
+        .send(tooLarge);
+      expect(rejectedUpdate.status).toBe(400);
+      expect(rejectedUpdate.body.error.code).toBe('VALIDATION_ERROR');
+
+      const listed = await request(app).get('/projects');
+      expect(listed.status).toBe(200);
+      expect(listed.body).toEqual([created.body]);
     });
   });
 });

@@ -27,6 +27,13 @@ export function createApp(deps: AppDeps): Express {
       return;
     }
 
+    if (err instanceof SyntaxError && 'type' in err && err.type === 'entity.parse.failed') {
+      res.status(400).json({
+        error: { code: 'VALIDATION_ERROR', message: 'Request body contains invalid JSON' },
+      });
+      return;
+    }
+
     console.error('Unexpected error:', err);
     res.status(500).json({
       error: { code: 'INTERNAL_ERROR', message: 'Internal server error' },

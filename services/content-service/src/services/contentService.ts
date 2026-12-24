@@ -15,6 +15,7 @@ const UUID_REGEX =
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 const VALID_CV_TYPES: readonly CvItemType[] = ['education', 'experience', 'skill'];
+const MAX_PROJECT_POSITION = 2_147_483_647;
 
 function requireNonEmptyString(value: unknown, fieldName: string): string {
   if (typeof value !== 'string' || value.trim().length === 0) {
@@ -157,12 +158,13 @@ function validateProjectInput(raw: unknown): ProjectInput {
   if (
     typeof body.position !== 'number' ||
     !Number.isInteger(body.position) ||
-    body.position < 0
+    body.position < 0 ||
+    body.position > MAX_PROJECT_POSITION
   ) {
     throw new AppError(
       'VALIDATION_ERROR',
       400,
-      'position must be a non-negative integer'
+      `position must be an integer between 0 and ${MAX_PROJECT_POSITION}`
     );
   }
 
