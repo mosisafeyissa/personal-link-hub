@@ -109,15 +109,21 @@ jobs:
             fi
           }
 
+          # Wait for all three gateway health endpoints
+          for p in /api/auth/health /api/content/health /api/links/health; do
+            curl -fsS "http://localhost:8080$p" | jq -e '.status == "ok"' >/dev/null
+          done
+
           # Existing checks: admin login, /api/auth/me, unauthorized /api/users
           login_resp=$(curl -fsS -X POST http://localhost:8080/api/auth/login \
             -H "Content-Type: application/json" \
             -d "{\"email\":\"$ADMIN_EMAIL\",\"password\":\"$ADMIN_PASSWORD\"}")
           admin_token=$(echo "$login_resp" | jq -er '.token')
 
-          me_role=$(curl -fsS http://localhost:8080/api/auth/me \
-            -H "Authorization: Bearer $admin_token" | jq -er '.role')
-          test "$me_role" = "admin"
+          me_resp=$(curl -fsS http://localhost:8080/api/auth/me \
+            -H "Authorization: Bearer $admin_token")
+          test "$(echo "$me_resp" | jq -er '.role')" = "admin"
+          admin_id=$(echo "$me_resp" | jq -er '.userId')
 
           unauth_users=$(curl -sS -o /tmp/unauth_users.json -w "%{http_code}" http://localhost:8080/api/users)
           check_status "401" "$unauth_users" "GET /api/users without token" "$(cat /tmp/unauth_users.json)"
@@ -134,7 +140,17 @@ jobs:
             -d '{"email":"editor@example.com","password":"editor12345"}')
           editor_token=$(echo "$ed_login" | jq -er '.token')
 
-          # b) Editor creates a project via content-service; editor GET /api/users -> 403
+          # b) Editor updates profile, creates CV item and project; editor GET /api/users -> 403
+          prof_code=$(curl -sS -o /tmp/prof.json -w "%{http_code}" -X PUT http://localhost:8080/api/content/profile \
+            -H "Authorization: Bearer $editor_token" -H "Content-Type: application/json" \
+            -d '{"name":"Demo Owner","title":"Engineer","bio":"Smoke test","photoUrl":"https://example.com/p.png","contactEmail":"owner@example.com"}')
+          check_status "200" "$prof_code" "PUT /api/content/profile" "$(cat /tmp/prof.json)"
+
+          cv_code=$(curl -sS -o /tmp/cv.json -w "%{http_code}" -X POST http://localhost:8080/api/content/cv-items \
+            -H "Authorization: Bearer $editor_token" -H "Content-Type: application/json" \
+            -d '{"type":"education","title":"BSc","place":"AASTU","startDate":"2022-09-01","endDate":null,"description":"Smoke"}')
+          check_status "201" "$cv_code" "POST /api/content/cv-items" "$(cat /tmp/cv.json)"
+
           proj_code=$(curl -sS -o /tmp/proj.json -w "%{http_code}" -X POST http://localhost:8080/api/content/projects \
             -H "Authorization: Bearer $editor_token" \
             -H "Content-Type: application/json" \
@@ -145,39 +161,38 @@ jobs:
             -H "Authorization: Bearer $editor_token")
           check_status "403" "$ed_users_code" "GET /api/users as editor" "$(cat /tmp/ed_users.json)"
 
-          # c) Public GET /api/content/projects -> 200 with created project
+          # c) Public GET content endpoints -> 200 with created data
+          curl -fsS http://localhost:8080/api/content/profile | jq -e '.name == "Demo Owner"' >/dev/null
+          curl -fsS http://localhost:8080/api/content/cv-items | jq -e 'any(.[]; .title == "BSc")' >/dev/null
           pub_proj_code=$(curl -sS -o /tmp/pub_proj.json -w "%{http_code}" http://localhost:8080/api/content/projects)
           check_status "200" "$pub_proj_code" "GET /api/content/projects" "$(cat /tmp/pub_proj.json)"
           jq -e 'any(.[]; .title == "Smoke Project")' /tmp/pub_proj.json >/dev/null
 
-          # d) Editor creates a link; public GET /api/links lists it
-          link_code=$(curl -sS -o /tmp/link.json -w "%{http_code}" -X POST http://localhost:8080/api/links \
-            -H "Authorization: Bearer $editor_token" \
-            -H "Content-Type: application/json" \
-            -d '{"label":"GitHub","url":"https://github.com/example"}')
-          check_status "201" "$link_code" "POST /api/links" "$(cat /tmp/link.json)"
-          link_id=$(jq -er '.id' /tmp/link.json)
+          # d) Editor creates 3 links, moves one up and one down; public GET /api/links lists them
+          l1=$(curl -fsS -X POST http://localhost:8080/api/links -H "Authorization: Bearer $editor_token" -H "Content-Type: application/json" -d '{"label":"GitHub","url":"https://github.com/example"}' | jq -er '.id')
+          l2=$(curl -fsS -X POST http://localhost:8080/api/links -H "Authorization: Bearer $editor_token" -H "Content-Type: application/json" -d '{"label":"LinkedIn","url":"https://linkedin.com/in/example"}' | jq -er '.id')
+          l3=$(curl -fsS -X POST http://localhost:8080/api/links -H "Authorization: Bearer $editor_token" -H "Content-Type: application/json" -d '{"label":"Portfolio","url":"https://example.com/portfolio"}' | jq -er '.id')
 
-          pub_links_code=$(curl -sS -o /tmp/pub_links.json -w "%{http_code}" http://localhost:8080/api/links)
-          check_status "200" "$pub_links_code" "GET /api/links" "$(cat /tmp/pub_links.json)"
-          jq -e --arg id "$link_id" 'any(.[]; .id == $id)' /tmp/pub_links.json >/dev/null
+          curl -fsS -X POST "http://localhost:8080/api/links/$l3/move" -H "Authorization: Bearer $editor_token" -H "Content-Type: application/json" -d '{"direction":"up"}' >/dev/null
+          curl -fsS -X POST "http://localhost:8080/api/links/$l1/move" -H "Authorization: Bearer $editor_token" -H "Content-Type: application/json" -d '{"direction":"down"}' >/dev/null
 
           # e) GET /go/{id} returns 302 with Location header matching the link URL
-          go_headers=$(curl -sS -i "http://localhost:8080/go/$link_id")
-          echo "$go_headers" | grep -qE "^HTTP/[0-9.]+ 302" || { echo "FAIL [/go/$link_id]: expected 302"; echo "$go_headers"; exit 1; }
-          echo "$go_headers" | tr -d '\r' | grep -qi "^Location: https://github.com/example$" || { echo "FAIL [/go/$link_id]: missing Location"; echo "$go_headers"; exit 1; }
+          go_headers=$(curl -sS -i "http://localhost:8080/go/$l1")
+          echo "$go_headers" | grep -qE "^HTTP/[0-9.]+ 302" || { echo "FAIL [/go/$l1]: expected 302"; echo "$go_headers"; exit 1; }
+          echo "$go_headers" | tr -d '\r' | grep -qi "^Location: https://github.com/example$" || { echo "FAIL [/go/$l1]: missing Location"; echo "$go_headers"; exit 1; }
 
-          # f) Hide the link; public GET /api/links excludes it; GET /go/{id} -> 404
-          hide_code=$(curl -sS -o /tmp/hide.json -w "%{http_code}" -X PATCH "http://localhost:8080/api/links/$link_id/visibility" \
+          # f) Hide one link; public GET /api/links excludes it and keeps order; GET /go/{id} -> 404
+          hide_code=$(curl -sS -o /tmp/hide.json -w "%{http_code}" -X PATCH "http://localhost:8080/api/links/$l2/visibility" \
             -H "Authorization: Bearer $editor_token" \
             -H "Content-Type: application/json" \
             -d '{"hidden":true}')
           check_status "200" "$hide_code" "PATCH /api/links/{id}/visibility" "$(cat /tmp/hide.json)"
 
           pub_links_after=$(curl -fsS http://localhost:8080/api/links)
-          ! echo "$pub_links_after" | jq -e --arg id "$link_id" 'any(.[]; .id == $id)' >/dev/null
+          ! echo "$pub_links_after" | jq -e --arg id "$l2" 'any(.[]; .id == $id)' >/dev/null
+          test "$(echo "$pub_links_after" | jq -r '.[0].label')" = "Portfolio"
 
-          go_hidden_code=$(curl -sS -o /tmp/go_hidden.json -w "%{http_code}" "http://localhost:8080/go/$link_id")
+          go_hidden_code=$(curl -sS -o /tmp/go_hidden.json -w "%{http_code}" "http://localhost:8080/go/$l2")
           check_status "404" "$go_hidden_code" "GET /go/{id} when hidden" "$(cat /tmp/go_hidden.json)"
 
           # g) Write endpoint without a token -> 401
@@ -185,6 +200,25 @@ jobs:
             -H "Content-Type: application/json" \
             -d '{"label":"NoAuth","url":"https://example.com"}')
           check_status "401" "$unauth_link_code" "POST /api/links without token" "$(cat /tmp/unauth_link.json)"
+
+          # h) Delete last admin -> 400; delete unknown id -> 404
+          del_admin_code=$(curl -sS -o /tmp/del_admin.json -w "%{http_code}" -X DELETE "http://localhost:8080/api/users/$admin_id" \
+            -H "Authorization: Bearer $admin_token")
+          check_status "400" "$del_admin_code" "DELETE last admin" "$(cat /tmp/del_admin.json)"
+
+          del_unk_code=$(curl -sS -o /tmp/del_unk.json -w "%{http_code}" -X DELETE "http://localhost:8080/api/users/00000000-0000-0000-0000-000000000000" \
+            -H "Authorization: Bearer $admin_token")
+          check_status "404" "$del_unk_code" "DELETE unknown user" "$(cat /tmp/del_unk.json)"
+
+          # i) Restart auth-service and verify login still works
+          docker compose restart auth-service
+          for i in $(seq 1 15); do
+            if curl -fsS http://localhost:8080/api/auth/health >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          curl -fsS -X POST http://localhost:8080/api/auth/login \
+            -H "Content-Type: application/json" \
+            -d "{\"email\":\"$ADMIN_EMAIL\",\"password\":\"$ADMIN_PASSWORD\"}" | jq -er '.token' >/dev/null
 
       - name: Always print logs and tear down stack
         if: always() && steps.check.outputs.run == 'true'
