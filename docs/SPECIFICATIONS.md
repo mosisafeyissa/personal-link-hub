@@ -86,6 +86,7 @@ Codes: `VALIDATION_ERROR` (400), `UNAUTHORIZED` (401), `FORBIDDEN` (403), `NOT_F
 `RATE_LIMITED` (429), `PROVIDER_ERROR` (502).
 - Each service owns its own database schema: `auth`, `content`, `linkhub`, `notification`, `report`.
 - Service-to-service calls that are not user requests carry the header `X-Internal-Key`.
+- Gateway public routes currently enabled: `/api/auth/*`, `/api/users*`, `/api/content/*`, `/api/links*`, and `/go/{id}` (plus `/api/auth/health`, `/api/content/health`, `/api/links/health`).
 
 ---
 

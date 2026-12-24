@@ -26,3 +26,5 @@ A personal website and link hub built as a component-based system (SWEG5107) wit
    - Gateway base URL: `http://localhost:8080`
    - Auth health check: `http://localhost:8080/api/auth/health`
    - Content health check: `http://localhost:8080/api/content/health`
+   - Link Hub health check: `http://localhost:8080/api/links/health`
+   - Content health check: `http://localhost:8080/api/content/health`
