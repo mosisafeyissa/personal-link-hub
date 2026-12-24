@@ -94,22 +94,97 @@ jobs:
           docker compose logs
           exit 1
 
-      - name: Smoke test login, /auth/me, and unauthorized /users
+      - name: Smoke test auth, content, and linkhub through gateway
         if: steps.check.outputs.run == 'true'
         run: |
           set -e
           source .env
+
+          check_status() {
+            local expected="$1" actual="$2" label="$3" body="$4"
+            if [ "$actual" != "$expected" ]; then
+              echo "FAIL [$label]: expected HTTP $expected, got $actual"
+              echo "Response: $body"
+              exit 1
+            fi
+          }
+
+          # Existing checks: admin login, /api/auth/me, unauthorized /api/users
           login_resp=$(curl -fsS -X POST http://localhost:8080/api/auth/login \
             -H "Content-Type: application/json" \
             -d "{\"email\":\"$ADMIN_EMAIL\",\"password\":\"$ADMIN_PASSWORD\"}")
-          token=$(echo "$login_resp" | jq -er '.token')
+          admin_token=$(echo "$login_resp" | jq -er '.token')
 
           me_role=$(curl -fsS http://localhost:8080/api/auth/me \
-            -H "Authorization: Bearer $token" | jq -er '.role')
+            -H "Authorization: Bearer $admin_token" | jq -er '.role')
           test "$me_role" = "admin"
 
-          status=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8080/api/users)
-          test "$status" = "401"
+          unauth_users=$(curl -sS -o /tmp/unauth_users.json -w "%{http_code}" http://localhost:8080/api/users)
+          check_status "401" "$unauth_users" "GET /api/users without token" "$(cat /tmp/unauth_users.json)"
+
+          # a) Create an editor user and log in as the editor
+          create_ed_code=$(curl -sS -o /tmp/create_ed.json -w "%{http_code}" -X POST http://localhost:8080/api/users \
+            -H "Authorization: Bearer $admin_token" \
+            -H "Content-Type: application/json" \
+            -d '{"email":"editor@example.com","password":"editor12345","role":"editor"}')
+          check_status "201" "$create_ed_code" "POST /api/users (editor)" "$(cat /tmp/create_ed.json)"
+
+          ed_login=$(curl -fsS -X POST http://localhost:8080/api/auth/login \
+            -H "Content-Type: application/json" \
+            -d '{"email":"editor@example.com","password":"editor12345"}')
+          editor_token=$(echo "$ed_login" | jq -er '.token')
+
+          # b) Editor creates a project via content-service; editor GET /api/users -> 403
+          proj_code=$(curl -sS -o /tmp/proj.json -w "%{http_code}" -X POST http://localhost:8080/api/content/projects \
+            -H "Authorization: Bearer $editor_token" \
+            -H "Content-Type: application/json" \
+            -d '{"title":"Smoke Project","description":"Created in CI","url":"https://example.com","position":0}')
+          check_status "201" "$proj_code" "POST /api/content/projects" "$(cat /tmp/proj.json)"
+
+          ed_users_code=$(curl -sS -o /tmp/ed_users.json -w "%{http_code}" http://localhost:8080/api/users \
+            -H "Authorization: Bearer $editor_token")
+          check_status "403" "$ed_users_code" "GET /api/users as editor" "$(cat /tmp/ed_users.json)"
+
+          # c) Public GET /api/content/projects -> 200 with created project
+          pub_proj_code=$(curl -sS -o /tmp/pub_proj.json -w "%{http_code}" http://localhost:8080/api/content/projects)
+          check_status "200" "$pub_proj_code" "GET /api/content/projects" "$(cat /tmp/pub_proj.json)"
+          jq -e 'any(.[]; .title == "Smoke Project")' /tmp/pub_proj.json >/dev/null
+
+          # d) Editor creates a link; public GET /api/links lists it
+          link_code=$(curl -sS -o /tmp/link.json -w "%{http_code}" -X POST http://localhost:8080/api/links \
+            -H "Authorization: Bearer $editor_token" \
+            -H "Content-Type: application/json" \
+            -d '{"label":"GitHub","url":"https://github.com/example"}')
+          check_status "201" "$link_code" "POST /api/links" "$(cat /tmp/link.json)"
+          link_id=$(jq -er '.id' /tmp/link.json)
+
+          pub_links_code=$(curl -sS -o /tmp/pub_links.json -w "%{http_code}" http://localhost:8080/api/links)
+          check_status "200" "$pub_links_code" "GET /api/links" "$(cat /tmp/pub_links.json)"
+          jq -e --arg id "$link_id" 'any(.[]; .id == $id)' /tmp/pub_links.json >/dev/null
+
+          # e) GET /go/{id} returns 302 with Location header matching the link URL
+          go_headers=$(curl -sS -i "http://localhost:8080/go/$link_id")
+          echo "$go_headers" | grep -qE "^HTTP/[0-9.]+ 302" || { echo "FAIL [/go/$link_id]: expected 302"; echo "$go_headers"; exit 1; }
+          echo "$go_headers" | tr -d '\r' | grep -qi "^Location: https://github.com/example$" || { echo "FAIL [/go/$link_id]: missing Location"; echo "$go_headers"; exit 1; }
+
+          # f) Hide the link; public GET /api/links excludes it; GET /go/{id} -> 404
+          hide_code=$(curl -sS -o /tmp/hide.json -w "%{http_code}" -X PATCH "http://localhost:8080/api/links/$link_id/visibility" \
+            -H "Authorization: Bearer $editor_token" \
+            -H "Content-Type: application/json" \
+            -d '{"hidden":true}')
+          check_status "200" "$hide_code" "PATCH /api/links/{id}/visibility" "$(cat /tmp/hide.json)"
+
+          pub_links_after=$(curl -fsS http://localhost:8080/api/links)
+          ! echo "$pub_links_after" | jq -e --arg id "$link_id" 'any(.[]; .id == $id)' >/dev/null
+
+          go_hidden_code=$(curl -sS -o /tmp/go_hidden.json -w "%{http_code}" "http://localhost:8080/go/$link_id")
+          check_status "404" "$go_hidden_code" "GET /go/{id} when hidden" "$(cat /tmp/go_hidden.json)"
+
+          # g) Write endpoint without a token -> 401
+          unauth_link_code=$(curl -sS -o /tmp/unauth_link.json -w "%{http_code}" -X POST http://localhost:8080/api/links \
+            -H "Content-Type: application/json" \
+            -d '{"label":"NoAuth","url":"https://example.com"}')
+          check_status "401" "$unauth_link_code" "POST /api/links without token" "$(cat /tmp/unauth_link.json)"
 
       - name: Always print logs and tear down stack
         if: always() && steps.check.outputs.run == 'true'
