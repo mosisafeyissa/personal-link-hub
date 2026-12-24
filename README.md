@@ -27,4 +27,5 @@ A personal website and link hub built as a component-based system (SWEG5107) wit
    - Auth health check: `http://localhost:8080/api/auth/health`
    - Content health check: `http://localhost:8080/api/content/health`
    - Link Hub health check: `http://localhost:8080/api/links/health`
+   - Planned internal service ports: `report-service` on `4006`
    - Content health check: `http://localhost:8080/api/content/health`

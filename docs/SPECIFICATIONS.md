@@ -19,7 +19,7 @@ contract with four levels (syntactic, behavioral, synchronization, quality of se
 | C3 | Content Service (profile, CV, projects) | New | M2 | 1 |
 | C4 | Link Hub Service | New | M3 | 2 |
 | C5 | Notification Service | New, using a reused mail library and Mailpit | M4 | 3 |
-| C6 | Report Service | New, using reused export libraries (Excel, PDF) | M5 | 4 |
+| C6 | Report Service (port 4006) | New, using reused export libraries (Excel, PDF) | M5 | 4 |
 | G | API Gateway | Off-the-shelf (nginx) | M1 | routing |
 | DB | PostgreSQL | Off-the-shelf (Docker image) | M1 | storage |
 

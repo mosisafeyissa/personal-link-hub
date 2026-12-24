@@ -45,17 +45,17 @@ Payment integration: **No**. Authentication with **two roles** is required by th
 
 ### Containers
 
-| Container | Component | Owner | Technology (proposal) |
-|-----------|-----------|-------|----------------------|
-| `gateway` | API gateway (reused component) | M1 | nginx |
-| `web` | C1 Web App: public page and admin UI | M6 | Next.js, TypeScript, Tailwind CSS |
-| `auth-service` | C2 Authentication and roles | M1 | Node.js, TypeScript |
-| `content-service` | C3 Profile, CV and projects | M2 | Node.js, TypeScript |
-| `linkhub-service` | C4 Link Hub | M3 | Node.js, TypeScript |
-| `notification-service` | C5 Notification | M4 | Node.js, TypeScript |
-| `report-service` | C6 Report | M5 | Node.js, TypeScript |
-| `db` | PostgreSQL (reused image) | M1 | postgres, one schema per service |
-| `mailpit` | Test mail server (reused image) | M4 | axllent/mailpit |
+| Container | Component | Owner | Port | Technology (proposal) |
+|-----------|-----------|-------|------|----------------------|
+| `gateway` | API gateway (reused component) | M1 | 8080 | nginx |
+| `web` | C1 Web App: public page and admin UI | M6 | 3000 | Next.js, TypeScript, Tailwind CSS |
+| `auth-service` | C2 Authentication and roles | M1 | 4001 | Node.js, TypeScript |
+| `content-service` | C3 Profile, CV and projects | M2 | 4002 | Node.js, TypeScript |
+| `linkhub-service` | C4 Link Hub | M3 | 4003 | Node.js, TypeScript |
+| `notification-service` | C5 Notification | M4 | 4004 | Node.js, TypeScript |
+| `report-service` | C6 Report | M5 | 4006 | Node.js, TypeScript |
+| `db` | PostgreSQL (reused image) | M1 | 5432 | postgres, one schema per service |
+| `mailpit` | Test mail server (reused image) | M4 | 8025 | axllent/mailpit |
 
 All services share one language so members can help each other. If the group prefers another
 language, decide it in Phase 1 and then keep it the same for all services.
