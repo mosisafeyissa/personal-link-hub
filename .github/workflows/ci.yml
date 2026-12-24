@@ -1,0 +1,118 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  # Find every folder under services/ that has a package.json
+  discover:
+    runs-on: ubuntu-latest
+    outputs:
+      services: ${{ steps.find.outputs.services }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: find
+        run: |
+          list=$(for f in services/*/package.json; do [ -f "$f" ] && dirname "$f"; done | jq -R -s -c 'split("\n")[:-1]')
+          echo "services=$list" >> "$GITHUB_OUTPUT"
+
+  # Install, build, and test each discovered Node.js service
+  service-ci:
+    needs: discover
+    if: needs.discover.outputs.services != '[]'
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        service: ${{ fromJson(needs.discover.outputs.services) }}
+    defaults:
+      run:
+        working-directory: ${{ matrix.service }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ${{ matrix.service }}/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      # Run npm test only if a "test" script is defined in package.json
+      - run: |
+          if node -e "const s = require('./package.json').scripts || {}; process.exit(s.test ? 0 : 1)"; then
+            npm test
+          else
+            echo "No test script defined; skipping."
+          fi
+
+  # Build Docker images when docker-compose.yml is present and non-empty
+  docker-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build compose images if docker-compose.yml exists
+        run: |
+          if [ -s docker-compose.yml ]; then
+            docker compose build
+          else
+            echo "docker-compose.yml missing or empty; skipping."
+          fi
+
+  # End-to-end smoke test against the composed gateway, auth-service, and Postgres
+  smoke:
+    needs: [service-ci, docker-build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Skip if docker-compose.yml is empty
+        id: check
+        run: |
+          if [ -s docker-compose.yml ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Start stack with docker compose
+        if: steps.check.outputs.run == 'true'
+        run: |
+          cp .env.example .env
+          docker compose up -d --build
+
+      - name: Wait for gateway /api/auth/health
+        if: steps.check.outputs.run == 'true'
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:8080/api/auth/health | jq -e '.status == "ok"' >/dev/null; then
+              echo "Gateway is healthy"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Gateway did not become healthy in time"
+          docker compose logs
+          exit 1
+
+      - name: Smoke test login, /auth/me, and unauthorized /users
+        if: steps.check.outputs.run == 'true'
+        run: |
+          set -e
+          source .env
+          login_resp=$(curl -fsS -X POST http://localhost:8080/api/auth/login \
+            -H "Content-Type: application/json" \
+            -d "{\"email\":\"$ADMIN_EMAIL\",\"password\":\"$ADMIN_PASSWORD\"}")
+          token=$(echo "$login_resp" | jq -er '.token')
+
+          me_role=$(curl -fsS http://localhost:8080/api/auth/me \
+            -H "Authorization: Bearer $token" | jq -er '.role')
+          test "$me_role" = "admin"
+
+          status=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8080/api/users)
+          test "$status" = "401"
+
+      - name: Always print logs and tear down stack
+        if: always() && steps.check.outputs.run == 'true'
+        run: |
+          docker compose logs
+          docker compose down -v

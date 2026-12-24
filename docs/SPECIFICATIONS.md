@@ -118,22 +118,22 @@ admin pages for profile, CV, projects, links, messages, report (with filters and
 
 **Provided interface (`AuthApi`, OpenAPI file `services/auth-service/openapi.yaml`)**
 
-| Method and path | Who | Purpose |
-|-----------------|-----|---------|
-| `POST /auth/login` | public | email and password in, `{ token, role }` out |
-| `GET /auth/me` | any logged-in user | current user and role |
-| `POST /auth/verify` | internal | token in, `{ userId, role }` out or 401 |
-| `GET /users` | admin | list users |
-| `POST /users` | admin | create a user with a role |
-| `DELETE /users/{id}` | admin | remove a user |
-| `GET /health` | public | health check |
+| Method and path | Gateway path | Who | Purpose |
+|-----------------|--------------|-----|---------|
+| `POST /auth/login` | `POST /api/auth/login` | public | email and password in, `{ token, role }` out |
+| `GET /auth/me` | `GET /api/auth/me` | any logged-in user | current `{ userId, email, role }` |
+| `POST /auth/verify` | `POST /api/auth/verify` | public | `{ token }` in, `{ userId, role }` out or 401 |
+| `GET /users` | `GET /api/users` | admin | list users |
+| `POST /users` | `POST /api/users` | admin | create a user with a role |
+| `DELETE /users/{id}` | `DELETE /api/users/{id}` | admin | remove a user (`204` on success, `404` if unknown) |
+| `GET /health` | `GET /api/auth/health` | public | health check |
 
 **Required interface:** PostgreSQL schema `auth`.
 
 **Contract**
 - *Behavioral:* `login`: pre: non-empty email and password. post: token with role valid for 1 hour, or 401 with the same message for unknown email and wrong password.
   `POST /users`: pre: admin token, valid email, password at least 8 characters, role is `admin` or `editor`. post: user stored with a hashed password.
-  The last admin cannot be deleted.
+  `DELETE /users/{id}`: returns `204` on success, `404 NOT_FOUND` for an unknown id, and `400 VALIDATION_ERROR` when attempting to delete the last remaining admin.
 - *Synchronization:* tokens are stateless; an expired token is always rejected.
 - *Quality of service:* login under 500 ms; passwords never logged or returned.
 
