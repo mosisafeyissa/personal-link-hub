@@ -1,0 +1,252 @@
+openapi: 3.0.3
+info:
+  title: Report Service API (C6)
+  version: 0.1.0
+  description: Click intake, filtered analytics reporting, and Excel/PDF export service.
+servers:
+  - url: http://localhost:8080/api/report
+    description: API Gateway (admin-only /clicks and /export; /clicks intake is internal-only)
+  - url: http://localhost:4006
+    description: Direct report-service container port
+paths:
+  /health:
+    get:
+      summary: Health check (gateway path /api/report/health)
+      responses:
+        '200':
+          description: Service is healthy
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+  /clicks:
+    post:
+      summary: Record a click event (internal only, not exposed via gateway)
+      security:
+        - internalKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ClickInput'
+      responses:
+        '201':
+          description: Click recorded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClickRecord'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+  /reports/clicks:
+    get:
+      summary: Query aggregated click report (admin only, gateway path /api/report/clicks)
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/FromDate'
+        - $ref: '#/components/parameters/ToDate'
+        - $ref: '#/components/parameters/LinkId'
+        - $ref: '#/components/parameters/Country'
+        - $ref: '#/components/parameters/Device'
+        - $ref: '#/components/parameters/GroupBy'
+      responses:
+        '200':
+          description: Aggregated click report
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReportResult'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+  /reports/clicks/export:
+    get:
+      summary: Export click report as xlsx or pdf (admin only, gateway path /api/report/export)
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/FromDate'
+        - $ref: '#/components/parameters/ToDate'
+        - $ref: '#/components/parameters/LinkId'
+        - $ref: '#/components/parameters/Country'
+        - $ref: '#/components/parameters/Device'
+        - $ref: '#/components/parameters/GroupBy'
+        - name: format
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [xlsx, pdf]
+      responses:
+        '200':
+          description: Exported report file
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema:
+                type: string
+                format: binary
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    internalKeyAuth:
+      type: apiKey
+      in: header
+      name: X-Internal-Key
+  parameters:
+    FromDate:
+      name: from
+      in: query
+      schema:
+        type: string
+        format: date-time
+    ToDate:
+      name: to
+      in: query
+      schema:
+        type: string
+        format: date-time
+    LinkId:
+      name: linkId
+      in: query
+      schema:
+        type: string
+        format: uuid
+    Country:
+      name: country
+      in: query
+      schema:
+        type: string
+    Device:
+      name: device
+      in: query
+      schema:
+        type: string
+    GroupBy:
+      name: groupBy
+      in: query
+      schema:
+        type: string
+        enum: [day, link, country, device]
+        default: day
+  schemas:
+    HealthResponse:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          example: ok
+    ClickInput:
+      type: object
+      required: [linkId, linkLabel, clickedAt, device]
+      properties:
+        linkId:
+          type: string
+          format: uuid
+        linkLabel:
+          type: string
+        clickedAt:
+          type: string
+          format: date-time
+        country:
+          type: string
+          default: unknown
+        device:
+          type: string
+    ClickRecord:
+      allOf:
+        - $ref: '#/components/schemas/ClickInput'
+        - type: object
+          required: [id, createdAt]
+          properties:
+            id:
+              type: string
+              format: uuid
+            createdAt:
+              type: string
+              format: date-time
+    ReportRow:
+      type: object
+      required: [key, label, clicks]
+      properties:
+        key:
+          type: string
+        label:
+          type: string
+        clicks:
+          type: integer
+          minimum: 0
+    ReportResult:
+      type: object
+      required: [groupBy, filters, rows, total]
+      properties:
+        groupBy:
+          type: string
+          enum: [day, link, country, device]
+        filters:
+          type: object
+          properties:
+            from: { type: string }
+            to: { type: string }
+            linkId: { type: string }
+            country: { type: string }
+            device: { type: string }
+        rows:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReportRow'
+        total:
+          type: integer
+          minimum: 0
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum: [VALIDATION_ERROR, UNAUTHORIZED, FORBIDDEN, NOT_FOUND, PROVIDER_ERROR]
+            message:
+              type: string
+  responses:
+    ValidationError:
+      description: Validation failed
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    UnauthorizedError:
+      description: Missing or invalid authentication
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    ForbiddenError:
+      description: Admin role required
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
