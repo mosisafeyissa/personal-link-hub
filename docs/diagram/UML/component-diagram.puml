@@ -1,0 +1,86 @@
+@startuml PersonalLinkHub_ComponentDiagram
+title Personal Link Hub - UML Component Diagram (Ball-and-Socket Notation)
+
+skinparam componentStyle uml2
+skinparam linetype ortho
+skinparam shadowing false
+
+actor "Visitor" as Visitor
+actor "Owner (admin / editor)" as Owner
+
+package "Presentation" {
+  [C1: Web App\n(Next.js)] as C1
+}
+
+package "API Gateway / Reverse Proxy" {
+  [Gateway (nginx)] as Gateway
+}
+
+package "Core Services" {
+  [C2: Auth Service] as C2
+  [C3: Content Service] as C3
+  [C4: Link Hub Service] as C4
+  [C5: Notification Service] as C5
+  [C6: Report Service] as C6
+}
+
+package "External / Reused Infrastructure" {
+  database "PostgreSQL\n(auth, content, linkhub,\nnotification, report schemas)" as DB
+  [Mailpit / SMTP] as Mailpit
+}
+
+' Provided interfaces (lollipop / ball)
+interface "GatewayApi\n(/api/*)" as I_GatewayApi
+interface "AuthApi" as I_AuthApi
+interface "TokenVerify" as I_TokenVerify
+interface "ContentApi" as I_ContentApi
+interface "LinkApi" as I_LinkApi
+interface "NotificationApi" as I_NotificationApi
+interface "ReportApi" as I_ReportApi
+interface "ClickIntake" as I_ClickIntake
+interface "EmailProvider" as I_EmailProvider
+interface "SQL (Schema)" as I_DB
+
+' Actors interact with Web App (C1)
+Visitor --> C1 : HTTP
+Owner --> C1 : HTTP
+
+' Provided interfaces attached to components
+Gateway -up- I_GatewayApi
+C2 -up- I_AuthApi
+C2 -right- I_TokenVerify
+C3 -up- I_ContentApi
+C4 -up- I_LinkApi
+C5 -up- I_NotificationApi
+C6 -up- I_ReportApi
+C6 -left- I_ClickIntake
+Mailpit -up- I_EmailProvider
+DB -up- I_DB
+
+' C1 Web App calls backend services through Gateway
+C1 ..( I_GatewayApi : REST
+
+' Gateway mediates all calls to backend services
+Gateway ..( I_AuthApi
+Gateway ..( I_ContentApi
+Gateway ..( I_LinkApi
+Gateway ..( I_NotificationApi
+Gateway ..( I_ReportApi
+
+' Cross-service required interfaces (sockets)
+C3 ..( I_TokenVerify
+C4 ..( I_TokenVerify
+C5 ..( I_TokenVerify
+C6 ..( I_TokenVerify
+
+C4 ..( I_ClickIntake : event
+C5 ..( I_EmailProvider
+
+' Database schema dependencies
+C2 ..( I_DB : auth
+C3 ..( I_DB : content
+C4 ..( I_DB : linkhub
+C5 ..( I_DB : notification
+C6 ..( I_DB : report
+
+@enduml

@@ -26,16 +26,17 @@ services:
       db:
         condition: service_healthy
 
-  # Example for adding another service:
-  # content-service:
-  #   build: ./services/content-service
-  #   environment:
-  #     PORT: 4002
-  #     DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
-  #     AUTH_SERVICE_URL: http://auth-service:4001
-  #   depends_on:
-  #     db:
-  #       condition: service_healthy
+  content-service:
+    build: ./services/content-service
+    environment:
+      PORT: 4002
+      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      AUTH_SERVICE_URL: http://auth-service:4001
+    depends_on:
+      db:
+        condition: service_healthy
+      auth-service:
+        condition: service_started
 
   gateway:
     image: nginx:alpine
@@ -45,6 +46,7 @@ services:
       - ./gateway/nginx.conf:/etc/nginx/nginx.conf:ro
     depends_on:
       - auth-service
+      - content-service
 
 volumes:
   pgdata:
