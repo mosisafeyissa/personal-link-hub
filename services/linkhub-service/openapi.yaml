@@ -1,0 +1,233 @@
+openapi: 3.0.3
+info:
+  title: Link Hub Service API (C4)
+  version: 0.1.0
+  description: Manage ordered links and resolve visible links while reporting clicks.
+servers:
+  - url: http://localhost:4003
+    description: Direct service port
+paths:
+  /health:
+    get:
+      summary: Health check
+      responses:
+        '200':
+          description: Service is running
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { type: string, enum: [ok] }
+  /links:
+    get:
+      summary: List visible links in position order
+      responses:
+        '200': { $ref: '#/components/responses/LinkList' }
+        '500': { $ref: '#/components/responses/InternalError' }
+    post:
+      summary: Append a visible link
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LinkInput' }
+      responses:
+        '201': { $ref: '#/components/responses/LinkResult' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '502': { $ref: '#/components/responses/ProviderError' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /links/all:
+    get:
+      summary: List all links in position order
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { $ref: '#/components/responses/LinkList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '502': { $ref: '#/components/responses/ProviderError' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /links/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/LinkId' }
+    put:
+      summary: Update a link label or URL
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+              schema: { $ref: '#/components/schemas/LinkUpdate' }
+      responses:
+        '200': { $ref: '#/components/responses/LinkResult' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '502': { $ref: '#/components/responses/ProviderError' }
+        '500': { $ref: '#/components/responses/InternalError' }
+    delete:
+      summary: Delete a link and close the position gap
+      security: [{ bearerAuth: [] }]
+      responses:
+        '204': { description: Link deleted }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '502': { $ref: '#/components/responses/ProviderError' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /links/{id}/move:
+    parameters:
+      - { $ref: '#/components/parameters/LinkId' }
+    post:
+      summary: Move a link one position
+      description: Moving beyond either boundary leaves the link unchanged.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [direction]
+              properties:
+                direction: { type: string, enum: [up, down] }
+      responses:
+        '200': { $ref: '#/components/responses/LinkResult' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '502': { $ref: '#/components/responses/ProviderError' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /links/{id}/visibility:
+    parameters:
+      - { $ref: '#/components/parameters/LinkId' }
+    patch:
+      summary: Set link visibility
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [hidden]
+              properties:
+                hidden: { type: boolean }
+      responses:
+        '200': { $ref: '#/components/responses/LinkResult' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '502': { $ref: '#/components/responses/ProviderError' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /go/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/LinkId' }
+    get:
+      summary: Redirect to a visible link and report a click asynchronously
+      responses:
+        '302':
+          description: Redirect to the link URL
+          headers:
+            Location:
+              schema: { type: string }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    LinkId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+  schemas:
+    LinkInput:
+      type: object
+      required: [label, url]
+      properties:
+        label: { type: string, minLength: 1, maxLength: 60 }
+        url: { type: string, format: uri, description: HTTP or HTTPS URL }
+    Link:
+      type: object
+      required: [id, label, url, position, hidden]
+      properties:
+        id: { type: string, format: uuid }
+        label: { type: string }
+        url: { type: string, format: uri }
+        position: { type: integer, minimum: 0 }
+        hidden: { type: boolean }
+    LinkUpdate:
+      type: object
+      anyOf:
+        - required: [label]
+        - required: [url]
+      properties:
+        label: { type: string, minLength: 1, maxLength: 60 }
+        url: { type: string, format: uri, description: HTTP or HTTPS URL }
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }
+  responses:
+    LinkResult:
+      description: Link
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Link' }
+    LinkList:
+      description: Links sorted by position
+      content:
+        application/json:
+          schema:
+            type: array
+            items: { $ref: '#/components/schemas/Link' }
+    ValidationError:
+      description: Invalid request
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Unauthorized:
+      description: Missing or invalid token
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Forbidden:
+      description: Insufficient role
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    NotFound:
+      description: Link not found or unavailable for redirect
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    ProviderError:
+      description: Authentication provider unavailable
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    InternalError:
+      description: Unexpected server error
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
