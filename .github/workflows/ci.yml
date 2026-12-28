@@ -14,7 +14,7 @@ jobs:
       - uses: actions/checkout@v4
       - id: find
         run: |
-          list=$(for f in services/*/package.json; do [ -f "$f" ] && dirname "$f"; done | jq -R -s -c 'split("\n")[:-1]')
+          list=$(for f in services/*/package.json web/package.json; do [ -f "$f" ] && dirname "$f"; done | jq -R -s -c 'split("\n")[:-1]')
           echo "services=$list" >> "$GITHUB_OUTPUT"
 
   # Install, build, and test each discovered Node.js service
@@ -109,8 +109,8 @@ jobs:
             fi
           }
 
-          # Wait for all three gateway health endpoints
-          for p in /api/auth/health /api/content/health /api/links/health; do
+          # Wait for all six health endpoints (5 backend services + web)
+          for p in /api/auth/health /api/content/health /api/links/health /api/report/health /api/notify/health /healthz; do
             curl -fsS "http://localhost:8080$p" | jq -e '.status == "ok"' >/dev/null
           done
 
@@ -220,9 +220,25 @@ jobs:
             -H "Content-Type: application/json" \
             -d "{\"email\":\"$ADMIN_EMAIL\",\"password\":\"$ADMIN_PASSWORD\"}" | jq -er '.token' >/dev/null
 
-      - name: Run cross-service integration script
+      - name: Run cross-service integration script (REQUIRE_ALL=1)
         if: steps.check.outputs.run == 'true'
-        run: bash tests/integration/run.sh
+        run: REQUIRE_ALL=1 bash tests/integration/run.sh
+
+      - name: Verify web pages and static assets through gateway
+        if: steps.check.outputs.run == 'true'
+        run: |
+          set -e
+          web_home=$(curl -fsS http://localhost:8080/)
+          echo "$web_home" | grep -q "Integration Owner"
+          login_code=$(curl -sS -o /dev/null -w "%{http_code}" http://localhost:8080/login)
+          test "$login_code" = "200"
+          next_asset=$(echo "$web_home" | grep -oE '/_next/static/[^"'\'' ]+' | head -n 1)
+          test -n "$next_asset"
+          asset_code=$(curl -sS -o /dev/null -w "%{http_code}" "http://localhost:8080$next_asset")
+          test "$asset_code" = "200"
+          pub_link_id=$(curl -fsS http://localhost:8080/api/links | jq -er '.[0].id')
+          go_code=$(curl -sS -o /dev/null -w "%{http_code}" "http://localhost:8080/go/$pub_link_id")
+          test "$go_code" = "302"
 
       - name: Always print logs and tear down stack
         if: always() && steps.check.outputs.run == 'true'
