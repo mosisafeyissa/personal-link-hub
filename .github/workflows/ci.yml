@@ -220,6 +220,10 @@ jobs:
             -H "Content-Type: application/json" \
             -d "{\"email\":\"$ADMIN_EMAIL\",\"password\":\"$ADMIN_PASSWORD\"}" | jq -er '.token' >/dev/null
 
+      - name: Run cross-service integration script
+        if: steps.check.outputs.run == 'true'
+        run: bash tests/integration/run.sh
+
       - name: Always print logs and tear down stack
         if: always() && steps.check.outputs.run == 'true'
         run: |
