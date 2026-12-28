@@ -1,31 +1,49 @@
 # Personal Link Hub
 
-A personal website and link hub built as a component-based system (SWEG5107) with an nginx API gateway, PostgreSQL database, and independent backend microservices.
+A personal website and link hub built as a component-based system (SWEG5107) with an nginx API gateway, PostgreSQL database, Next.js frontend, and five independent backend microservices.
 
 ## Prerequisites
 
 - Docker and Docker Compose
 - Node.js 22+ (for local service development and running tests without Docker)
 
-## Quick Start
+## How to Run From a Clean Clone
 
-1. Copy the example environment file:
+1. Clone the repository and enter the folder:
+
+   ```bash
+   git clone https://github.com/mosisafeyissa/personal-link-hub.git
+   cd personal-link-hub
+   ```
+
+2. Copy the example environment file:
 
    ```bash
    cp .env.example .env
    ```
 
-2. Build and start the stack:
+3. Build and start all 9 containers:
 
    ```bash
-   docker compose up --build
+   docker compose up --build -d
    ```
 
-3. Access the API through the gateway:
+4. Access the application:
 
-   - Gateway base URL: `http://localhost:8080`
-   - Auth health check: `http://localhost:8080/api/auth/health`
-   - Content health check: `http://localhost:8080/api/content/health`
-   - Link Hub health check: `http://localhost:8080/api/links/health`
-   - Planned internal service ports: `report-service` on `4006`
-   - Content health check: `http://localhost:8080/api/content/health`
+   - **Public site & Web App:** `http://localhost:8080/` (admin login at `http://localhost:8080/login`)
+   - **Mailpit web UI (dev e-mail inbox):** `http://127.0.0.1:8025`
+   - **Demo accounts:** Initial `admin` uses `ADMIN_EMAIL` and `ADMIN_PASSWORD` from `.env` (copied from `.env.example`). Create `editor` accounts via `/admin/users`.
+
+## Services & Internal Ports
+
+| Service | Internal Port | Gateway Health Path |
+|---|---|---|
+| `gateway` (`nginx`) | `80` (published `8080:80`) | — |
+| `web` (Next.js) | `3000` | `/healthz` |
+| `auth-service` | `4001` | `/api/auth/health` |
+| `content-service` | `4002` | `/api/content/health` |
+| `linkhub-service` | `4003` | `/api/links/health` |
+| `notification-service` | `4004` | `/api/notify/health` |
+| `report-service` | `4006` | `/api/report/health` |
+| `db` (PostgreSQL 16) | `5432` | — |
+| `mailpit` (dev SMTP/UI) | `1025` / `8025` (`127.0.0.1:8025:8025`) | — |
