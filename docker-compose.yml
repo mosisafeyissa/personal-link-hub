@@ -70,6 +70,67 @@ services:
       retries: 10
       start_period: 10s
 
+  report-service:
+    build: ./services/report-service
+    environment:
+      PORT: 4006
+      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      AUTH_SERVICE_URL: http://auth-service:4001
+      INTERNAL_KEY: ${INTERNAL_KEY}
+    depends_on:
+      db:
+        condition: service_healthy
+      auth-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:4006/health >/dev/null || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+
+  # Development-only test mail server (UI and API on localhost:8025)
+  mailpit:
+    image: axllent/mailpit
+    ports:
+      - "127.0.0.1:8025:8025"
+
+  notification-service:
+    build: ./services/notification-service
+    environment:
+      PORT: 4004
+      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      AUTH_SERVICE_URL: http://auth-service:4001
+      SMTP_HOST: ${SMTP_HOST}
+      SMTP_PORT: ${SMTP_PORT}
+      MAIL_FROM: ${MAIL_FROM}
+      OWNER_EMAIL: ${OWNER_EMAIL}
+    depends_on:
+      db:
+        condition: service_healthy
+      auth-service:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:4004/health >/dev/null || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+
+  web:
+    build: ./web
+    environment:
+      PORT: 3000
+      GATEWAY_URL: http://gateway
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/healthz >/dev/null || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 15s
+
   gateway:
     image: nginx:alpine
     ports:
@@ -82,6 +143,12 @@ services:
       content-service:
         condition: service_healthy
       linkhub-service:
+        condition: service_healthy
+      report-service:
+        condition: service_healthy
+      notification-service:
+        condition: service_healthy
+      web:
         condition: service_healthy
 
 volumes:
