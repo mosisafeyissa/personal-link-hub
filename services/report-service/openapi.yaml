@@ -2,10 +2,18 @@ openapi: 3.0.3
 info:
   title: Report Service API (C6)
   version: 0.1.0
-  description: Click intake, filtered analytics reporting, and Excel/PDF export service.
+  description: |
+    Click intake, filtered analytics reporting, and Excel/PDF export service.
+
+    Gateway path mapping (`http://localhost:8080`):
+    - `/api/report/health` -> `/health`
+    - `/api/report/clicks` (GET, admin) -> `/reports/clicks`
+    - `/api/report/export` (GET, admin) -> `/reports/clicks/export`
+
+    `POST /clicks` is internal-only (`X-Internal-Key`) and is NOT exposed through the gateway.
 servers:
-  - url: http://localhost:8080/api/report
-    description: API Gateway (admin-only /clicks and /export; /clicks intake is internal-only)
+  - url: http://localhost:8080
+    description: API Gateway (see gateway path mapping in description)
   - url: http://localhost:4006
     description: Direct report-service container port
 paths:
