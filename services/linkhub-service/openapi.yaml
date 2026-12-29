@@ -2,10 +2,16 @@ openapi: 3.0.3
 info:
   title: Link Hub Service API (C4)
   version: 0.1.0
-  description: Manage ordered links and resolve visible links while reporting clicks.
+  description: >-
+    Manage ordered links and resolve visible links while reporting clicks.
+    Through the API gateway (http://localhost:8080), the public paths are
+    /api/links, /api/links/{id}... (/api/links/all, /api/links/{id}/move,
+    /api/links/{id}/visibility), /api/links/health, and /go/{id}.
 servers:
+  - url: http://localhost:8080
+    description: via the API gateway
   - url: http://localhost:4003
-    description: Direct service port
+    description: direct, inside the Docker network
 paths:
   /health:
     get:
