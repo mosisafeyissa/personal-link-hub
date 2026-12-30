@@ -1,86 +1,97 @@
-# C4 Link Hub Service
+# Link Hub Service (C4)
 
-The service stores ordered links in PostgreSQL, exposes public links, manages links for admins and editors, and redirects visitors while reporting clicks to C6.
+Ordered link management and public `/go/{id}` redirect service with asynchronous click reporting.
 
-## Structure
+- **Component ID:** C4
+- **Owner:** Mitiku Tadesse
+- **Kind:** New component (reuses `express`, `pg`)
 
-- `src/routes` and `src/controllers` connect HTTP requests to the service.
-- `src/services` validates inputs and applies link rules.
-- `src/repositories` defines the storage interface and PostgreSQL implementation.
-- `src/clients` calls C2 token verification and C6 click intake.
-- `src/middleware` checks bearer tokens, and `src/app.ts` handles JSON errors.
-- `migrations` contains the startup schema migration.
-- `tests` contains unit, HTTP and optional PostgreSQL tests.
-- `openapi.yaml` describes the provided interface.
+## Responsibilities
 
-## Database and ordering
+- Maintain an ordered list of links (`position >= 0`) with contiguous positions on create, move (`up`/`down`), and delete.
+- Support hiding and showing links (`hidden` flag) without losing position order.
+- Resolve `GET /go/:id` with HTTP `302` (`Location`) for visible links and `404` for hidden or unknown links.
+- Emit click events asynchronously to `report-service` without blocking or failing visitor redirects when `report-service` is down.
 
-The service owns only `linkhub.links`. Each row has a UUID, label, URL, zero-based position and hidden flag. New links are visible and appended. Hidden links retain their position. Deleting a link closes the gap. Moving swaps adjacent positions and does nothing at either boundary.
+## Provided Interface
 
-Writes acquire a transaction-scoped advisory lock shared by all service instances. A deferred unique constraint permits position swaps within the transaction. The migration runs at startup under the same lock. The database user needs permission to create the schema and table on first startup.
+| Method | Service Path | Role Allowed | Description |
+|---|---|---|---|
+| `GET` | `/health` | Public | Liveness check (`{"status":"ok"}`) |
+| `GET` | `/links` | Public | List visible links in position order |
+| `GET` | `/links/all` | `admin`, `editor` | List all links including hidden ones |
+| `POST` | `/links` | `admin`, `editor` | Append a visible link |
+| `PUT` | `/links/:id` | `admin`, `editor` | Update a link's label or URL |
+| `DELETE` | `/links/:id` | `admin`, `editor` | Delete a link and close the position gap |
+| `POST` | `/links/:id/move` | `admin`, `editor` | Move a link one position (`up` or `down`) |
+| `PATCH` | `/links/:id/visibility` | `admin`, `editor` | Set `hidden` (`true` / `false`) |
+| `GET` | `/go/:id` | Public | Redirect (`302`) to visible link URL and report click |
+
+**Matching Gateway Paths (`http://localhost:8080`):**
+- `GET /api/links/health` -> `/health`
+- `GET, POST /api/links` -> `/links`
+- `/api/links/*` -> `/links/*` (`/api/links/all`, `/api/links/{id}`, `/api/links/{id}/move`, `/api/links/{id}/visibility`)
+- `GET /go/{id}` -> `/go/{id}`
+
+## Required Interface
+
+- **Authentication Service (`AUTH_SERVICE_URL`):** Calls `POST /auth/verify` to authenticate `admin`/`editor` writes and `GET /links/all`.
+- **Report Service (`REPORT_SERVICE_URL`):** Sends `POST /clicks` with `X-Internal-Key: <INTERNAL_KEY>` after a `302` redirect.
+- **PostgreSQL (`pg`):** Stores links in `linkhub.links` using advisory transaction locks (`pg_advisory_xact_lock`) for safe ordering.
 
 ## Configuration
 
-| Variable | Purpose |
-| --- | --- |
-| `DATABASE_URL` | PostgreSQL connection string, required |
-| `INTERNAL_KEY` | Shared C6 key sent as `X-Internal-Key`, required |
-| `PORT` | HTTP port, default `4003` |
-| `AUTH_SERVICE_URL` | C2 base URL, default `http://auth-service:4001` |
-| `REPORT_SERVICE_URL` | C6 base URL, default `http://report-service:4006` |
-| `REQUEST_TIMEOUT_MS` | HTTP client timeout, default `2000` |
+| Variable | Required / Default | Meaning |
+|---|---|---|
+| `PORT` | Default `4003` | HTTP listening port |
+| `DATABASE_URL` | Required | PostgreSQL connection string |
+| `INTERNAL_KEY` | Required | Shared secret sent in `X-Internal-Key` to `report-service` |
+| `AUTH_SERVICE_URL` | Default `http://auth-service:4001` | Base URL of `auth-service` |
+| `REPORT_SERVICE_URL` | Default `http://report-service:4006` | Base URL of `report-service` |
+| `REQUEST_TIMEOUT_MS` | Default `2000` | HTTP timeout for upstream auth/report calls |
 
-Set the base URLs to reachable service addresses for your environment. C2 receives `POST /auth/verify` with `{ "token": "..." }`. C6 receives `POST /clicks` with `linkId`, `linkLabel`, `clickedAt`, `country` and `device`. The country comes from `X-Country-Code` or `X-Country`, and defaults to `unknown`. Device is inferred from the user agent as `mobile`, `tablet`, `desktop` or `unknown`. No IP address is sent. Configure a trusted gateway to replace client-supplied country headers if accurate country data is needed.
+## Data
 
-Click delivery is best effort. The redirect does not wait for C6, and a failed request is logged. There is no durable retry queue, so a failed request may lose a click.
+- **Schema:** `linkhub`
+- **Table:** `linkhub.links` (`id`, `label` 1–60 chars, `url`, `position` unique deferrable `>= 0`, `hidden` default `false`)
 
-Both upstream clients reject HTTP redirects and have a configurable timeout. This prevents forwarding tokens or the internal key to a redirected origin.
+## Run
 
-## Integration handoff
+**With Docker Compose (from repository root):**
 
-### C2 authentication
-
-C4 calls the direct C2 base URL with `POST /auth/verify`, JSON content type and body `{ "token": "<JWT>" }`. C2's OpenAPI contract and route make this endpoint public and require no `X-Internal-Key`. Success is 200 with `{ "userId": "<UUID>", "role": "admin" | "editor" }`. An invalid or expired token returns 401. C4 returns 502 if C2 is unavailable or returns an invalid response.
-
-### C6 click intake
-
-The shared specification defines `POST /clicks` with `linkId`, `linkLabel`, `clickedAt`, `country` and `device`, authenticated with `X-Internal-Key`. C4 sends an ISO timestamp and the configured `INTERNAL_KEY` as that header. Confirm the final payload constraints, accepted device values and shared key with M5 when C6 is available. No C6 OpenAPI contract was present at review time.
-
-### Gateway and Compose
-
-M1 or the integration owner must add the C4 container to root Compose using `./services/linkhub-service`, port `4003`, a PostgreSQL `DATABASE_URL`, `AUTH_SERVICE_URL=http://auth-service:4001`, `REPORT_SERVICE_URL` pointing to the agreed C6 base URL, and `INTERNAL_KEY` shared with C6. Wait for the database health check before starting C4. Keep the key in environment configuration.
-
-Suggested gateway mappings for M1 to confirm with M6
-
-| Gateway path | C4 upstream path |
-| --- | --- |
-| `/api/links` | `http://linkhub-service:4003/links` |
-| `/api/links/...` | `http://linkhub-service:4003/links/...` |
-| `/api/links/health` | `http://linkhub-service:4003/health` |
-| `/api/go/...` | `http://linkhub-service:4003/go/...` |
-
-Use exact matches for `/api/links` and the health path, and prefix mappings for the remaining paths. The current commented gateway example strips the `/links` prefix. Its C6 example uses port 4005 while C4 defaults to 4006. M1 and M5 must agree on the C6 port and set `REPORT_SERVICE_URL` explicitly. If country accuracy is required, M1 should replace client-supplied country headers with trusted values at the gateway.
-
-## Run locally
-
-Use Node.js 22 and PostgreSQL. In this directory, run `npm ci`, then set the environment variables. For example, in PowerShell, using your own local database and key
-
-```powershell
-$env:DATABASE_URL = "postgres://user:password@localhost:5432/linkhub"
-$env:INTERNAL_KEY = "local-development-key"
-$env:AUTH_SERVICE_URL = "http://localhost:4001"
-$env:REPORT_SERVICE_URL = "http://localhost:4006"
-npm run dev
+```bash
+docker compose up --build -d linkhub-service
 ```
 
-Use a real C2 token in `Authorization: Bearer <token>` for management requests. Public requests use `GET /links` and `GET /go/{id}`. The latter returns a 302 for visible links and 404 for hidden or missing links.
+**Locally with npm:**
 
-For a production build, run `npm run build` followed by `npm start`.
+```bash
+cd services/linkhub-service
+npm ci
+npm run dev      # tsx watch src/index.ts
+npm run build    # tsc -> dist/
+npm start        # node dist/index.js
+```
 
 ## Tests
 
-Run `npm run typecheck`, `npm run build` and `npm test`. Unit and HTTP tests use an in-memory repository and mock the external clients. Client security tests also use local HTTP servers. To test PostgreSQL ordering, set `TEST_DATABASE_URL` to a dedicated disposable PostgreSQL database with an empty `linkhub.links` table and run `npm test`. The test creates the schema if needed and removes its own test links afterward. Never point it at a shared or production database.
+```bash
+cd services/linkhub-service
+npm test
+```
 
-## Docker
+- **Real test count:** `28 passed | 1 skipped` across 6 test files (`tests/clients.test.ts`: 4, `tests/clientSecurity.test.ts`: 2, `tests/linkValidation.test.ts`: 11, `tests/pool.test.ts`: 1, `tests/routes.test.ts`: 10; `tests/postgres.test.ts`: 1 skipped when `DATABASE_URL` is unset).
+- **Coverage:** Link validation, ordering/move/visibility/delete routes, upstream timeout and redirect-stripping security, and PostgreSQL integration (when `DATABASE_URL` is provided).
 
-Build from this directory with `docker build -t linkhub-service .`. Run the image with `DATABASE_URL`, `INTERNAL_KEY`, `AUTH_SERVICE_URL` and `REPORT_SERVICE_URL` set to addresses reachable from the container. Publish port 4003 or set `PORT` to match your environment.
+## Contract
+
+- **OpenAPI specification:** [openapi.yaml](openapi.yaml)
+- **Error format:** `{"error":{"code":"...","message":"..."}}` (`VALIDATION_ERROR` 400, `UNAUTHORIZED` 401, `FORBIDDEN` 403, `NOT_FOUND` 404, `PROVIDER_ERROR` 502, `INTERNAL_ERROR` 500).
+- **Design decisions:**
+  - Click reporting is fire-and-forget with a short timeout (`REQUEST_TIMEOUT_MS`) so visitor redirects succeed even when `report-service` is stopped.
+  - `DEFERRED` unique constraint + advisory lock prevent race conditions when swapping positions.
+
+## Limitations and Ideas
+
+- Clicks occurring while `report-service` is offline are dropped rather than queued in a retry buffer.
+- Country detection relies on upstream proxy headers (`cf-ipcountry` / `x-country`) and defaults to `unknown` locally.
